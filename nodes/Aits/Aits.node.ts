@@ -6,12 +6,12 @@ import {
 	type INodeTypeDescription,
 	NodeConnectionTypes,
 	NodeOperationError,
-	UserError,
 } from 'n8n-workflow';
 
-import { aitsServerUrl } from '../../shared/serverUrl';
-import { aitsRequest, responseCid, responseObject, type AitsRequest } from './api';
-import { CID, parseTrace } from './trace';
+import { AitsFailure } from '../../shared/failure';
+import { aitsServerUrl, aitsServiceKey } from '../../shared/serverUrl';
+import { aitsRequest, responseCid, responseObject, verifyRecord, type AitsRequest } from './api';
+import { parseTrace } from './trace';
 
 export class Aits implements INodeType {
 	description: INodeTypeDescription = {
@@ -59,6 +59,19 @@ export class Aits implements INodeType {
 				description: 'Mapped execution trace with a root event and ordered lineage steps',
 			},
 			{
+				displayName: 'Recording Failure',
+				name: 'recordingFailure',
+				type: 'options',
+				noDataExpression: true,
+				default: 'warn',
+				displayOptions: { show: { operation: ['recordExecution'] } },
+				options: [
+					{ name: 'Continue With Warning', value: 'warn' },
+					{ name: 'Fail the Node', value: 'fail' },
+				],
+				description: 'Whether to return a warning with the input item or use the node error settings',
+			},
+			{
 				displayName: 'Record CID',
 				name: 'recordCid',
 				type: 'string',
@@ -75,12 +88,15 @@ export class Aits implements INodeType {
 		const output: INodeExecutionData[] = [];
 		for (const [itemIndex, item] of items.entries()) {
 			const operation = this.getNodeParameter('operation', itemIndex);
+			const record = operation === 'recordExecution';
+			const failRecording = record && this.getNodeParameter('recordingFailure', itemIndex, 'warn') === 'fail';
 			const result: IDataObject = {};
 			let stage = 'connection';
 			try {
 				const credentials = await this.getCredentials('aitsApi', itemIndex);
+				aitsServiceKey(credentials.apiKey);
 				const request = aitsRequest(this, aitsServerUrl(credentials.serverUrl));
-				if (operation === 'recordExecution') {
+				if (record) {
 					stage = 'trace validation';
 					const trace = parseTrace(this.getNodeParameter('executionTrace', itemIndex));
 					await recordTrace(request, trace, result, (nextStage) => { stage = nextStage; });
@@ -91,13 +107,23 @@ export class Aits implements INodeType {
 					await verifyRecord(request, cid.trim(), result);
 				}
 			} catch (error) {
-				const message = error instanceof Error ? error.message : 'The AITS operation failed.';
-				if (operation !== 'recordExecution' && !this.continueOnFail()) {
-					throw new NodeOperationError(this.getNode(), message, { itemIndex });
+				const failure = error instanceof AitsFailure
+					? error
+					: stage === 'connection'
+						? new AitsFailure('Check the selected AITS credential.', 'configuration_error')
+						: new AitsFailure('The AITS operation failed.', 'unexpected_error');
+				if (failRecording || (!record && !this.continueOnFail())) {
+					throw new NodeOperationError(this.getNode(), failure.message, {
+						itemIndex,
+						description: `AITS ${stage} (${failure.code})`,
+					});
 				}
 				result.status = 'error';
 				result.stage = stage;
-				result.warning = message;
+				result.warning = failure.message;
+				result.code = failure.code;
+				result.retryable = failure.retryable;
+				if (failure.httpStatus !== undefined) result.httpStatus = failure.httpStatus;
 			}
 			output.push({
 				json: { ...item.json, aits: result },
@@ -136,18 +162,4 @@ async function recordTrace(
 		if (step.dut) dutCids.push(responseCid(responseObject(response.dut).cid));
 	}
 	result.lineageCid = previous;
-}
-
-async function verifyRecord(request: AitsRequest, cid: string, result: IDataObject): Promise<void> {
-	if (!CID.test(cid)) throw new UserError('Enter a 64-character hexadecimal record CID.');
-	const response = responseObject(await request(`/verify/${cid}/`));
-	const returnedCid = responseCid(response.cid);
-	if (typeof response.valid !== 'boolean' || returnedCid.toLowerCase() !== cid.toLowerCase()) {
-		throw new UserError('AITS returned an unexpected verification response.');
-	}
-	result.status = 'verified';
-	result.cid = returnedCid;
-	result.valid = response.valid;
-	result.propertyViolated = typeof response.property_violated === 'string' ? response.property_violated : null;
-	result.message = typeof response.message === 'string' ? response.message : null;
 }

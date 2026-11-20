@@ -7,7 +7,7 @@ import type {
 	Icon,
 } from 'n8n-workflow';
 
-import { aitsServerUrl } from '../shared/serverUrl';
+import { aitsServerUrl, aitsServiceKey } from '../shared/serverUrl';
 
 export class AitsApi implements ICredentialType {
 	name = 'aitsApi';
@@ -48,14 +48,13 @@ export class AitsApi implements ICredentialType {
 		if (destination.origin !== new URL(base).origin) {
 			throw new Error('The request must use the server in the selected AITS credential.');
 		}
-		const key = credentials.apiKey;
-		if (typeof key !== 'string' || !key.trim()) throw new Error('Enter an AITS service key.');
+		const key = aitsServiceKey(credentials.apiKey);
 
 		return {
 			...request,
 			url: destination.href,
 			disableFollowRedirect: true,
-			headers: { ...request.headers, Authorization: `Bearer ${key.trim()}` },
+			headers: { ...request.headers, Authorization: `Bearer ${key}` },
 		};
 	}
 

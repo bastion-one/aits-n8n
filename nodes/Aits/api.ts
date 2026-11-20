@@ -1,5 +1,6 @@
-import { NodeOperationError, type IDataObject, type IExecuteFunctions } from 'n8n-workflow';
+import type { IDataObject, IExecuteFunctions } from 'n8n-workflow';
 
+import { AitsFailure } from '../../shared/failure';
 import { CID } from './trace';
 
 export type AitsRequest = (
@@ -21,28 +22,58 @@ export function aitsRequest(context: IExecuteFunctions, baseUrl: string): AitsRe
 				returnFullResponse: true,
 				ignoreHttpStatusErrors: true,
 			})
-			.catch(() => {
-				throw new NodeOperationError(
-					context.getNode(),
-					'Could not reach AITS. Check the server URL, network, and TLS settings.',
-				);
-			});
+			.catch(() => undefined);
+		if (!response) {
+			throw new AitsFailure(
+				'Could not reach AITS. Check the server URL, network, and TLS settings.',
+				'transport_error',
+				true,
+			);
+		}
 		const status = response.statusCode;
 		if (status >= 200 && status < 300) return response.body;
-		throw new NodeOperationError(context.getNode(), `AITS returned HTTP ${status}.`);
+		if (status === 401 || status === 403) {
+			throw new AitsFailure(
+				`AITS returned HTTP ${status}. Check the service key and its permissions.`,
+				'authentication_failed', false, status,
+			);
+		}
+		const message = `AITS returned HTTP ${status}.`;
+		if (status === 429) throw new AitsFailure(message, 'rate_limited', true, status);
+		if (status === 408 || status === 425 || status >= 500) {
+			throw new AitsFailure(message, 'service_unavailable', true, status);
+		}
+		if (status === 404 && method === 'GET') {
+			throw new AitsFailure('The selected AITS ledger could not find that CID.', 'record_not_found', false, status);
+		}
+		throw new AitsFailure(message, 'request_rejected', false, status);
 	};
 }
 
 export function responseObject(value: unknown): Record<string, unknown> {
 	if (!value || typeof value !== 'object' || Array.isArray(value)) {
-		throw new Error('AITS returned an unexpected response.');
+		throw new AitsFailure('AITS returned an unexpected response.', 'invalid_response');
 	}
 	return value as Record<string, unknown>;
 }
 
 export function responseCid(value: unknown): string {
 	if (typeof value !== 'string' || !CID.test(value)) {
-		throw new Error('AITS returned an invalid or missing record CID.');
+		throw new AitsFailure('AITS returned an invalid or missing record CID.', 'invalid_response');
 	}
 	return value;
+}
+
+export async function verifyRecord(request: AitsRequest, cid: string, result: IDataObject): Promise<void> {
+	if (!CID.test(cid)) throw new AitsFailure('Enter a 64-character hexadecimal record CID.', 'invalid_input');
+	const response = responseObject(await request(`/verify/${cid}/`));
+	const returnedCid = responseCid(response.cid);
+	if (typeof response.valid !== 'boolean' || returnedCid.toLowerCase() !== cid.toLowerCase()) {
+		throw new AitsFailure('AITS returned an unexpected verification response.', 'invalid_response');
+	}
+	result.status = 'verified';
+	result.cid = returnedCid;
+	result.valid = response.valid;
+	result.propertyViolated = typeof response.property_violated === 'string' ? response.property_violated : null;
+	result.message = typeof response.message === 'string' ? response.message : null;
 }

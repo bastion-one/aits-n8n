@@ -96,9 +96,17 @@ The node adds `aits` to the original item. On success, it contains
 `status: "recorded"`, `rootCid`, `lineageCid`, `stepCids`, and `dutCids`.
 `lineageCid` identifies the last step, or the root for a trace with no steps.
 
-On failure, the node keeps the item flowing and sets `status: "error"`, a
-`stage`, and a `warning`. Any CIDs confirmed before the failure are still
-available in the result. An identical trace with the same timestamps, agent,
+By default, **Recording Failure → Continue With Warning** keeps the item
+flowing and sets `status: "error"`, `stage`, `warning`, `code`, and
+`retryable` in `aits`. HTTP failures also include `httpStatus`. Branch on
+`aits.status` to alert or send work for recovery. Transport failures,
+rate limits, and server failures are marked retryable. Configuration, input,
+and authentication errors need attention. **Fail the Node** sends the failure
+through n8n's **On Error** setting. Use **Stop Workflow** there if recording
+must succeed before downstream work starts.
+
+Any CIDs confirmed before the failure are still available in warning mode.
+An identical trace with the same timestamps, agent,
 and config can be replayed against the same server. AITS returns the same
 record CIDs and appends new observations to its commit log. Changing a
 timestamp or any other content can create a new CID.
@@ -107,7 +115,8 @@ timestamp or any other content can create a new CID.
 
 Enter a 64-character hexadecimal CID or map it from another node. The
 response supplies `aits.cid`, `aits.valid`, `aits.propertyViolated`, and
-`aits.message`. An invalid verdict is returned as data. A request failure,
+`aits.message`. An invalid verdict is returned as data. Require
+`aits.valid === true` before proceeding if verification is a gate. A request failure,
 such as an unknown CID or an unreachable endpoint, follows n8n's node error
 settings. Use the ledger that holds the record you want to verify.
 

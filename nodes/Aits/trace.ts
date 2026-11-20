@@ -1,4 +1,12 @@
-import { UserError, type IDataObject } from 'n8n-workflow';
+import type { IDataObject } from 'n8n-workflow';
+
+import { AitsFailure } from '../../shared/failure';
+
+class TraceInputError extends AitsFailure {
+	constructor(message: string) {
+		super(message, 'invalid_input');
+	}
+}
 
 export const CID = /^[a-f0-9]{64}$/i;
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -17,14 +25,14 @@ interface Step extends Event {
 
 function object(value: unknown, path: string): Record<string, unknown> {
 	if (!value || typeof value !== 'object' || Array.isArray(value)) {
-		throw new Error(`${path} must be an object.`);
+		throw new TraceInputError(`${path} must be an object.`);
 	}
 	return value as Record<string, unknown>;
 }
 
 function label(value: unknown, path: string): string {
 	if (typeof value !== 'string' || !value.trim()) {
-		throw new Error(`${path} must be a non-empty string.`);
+		throw new TraceInputError(`${path} must be a non-empty string.`);
 	}
 	return value;
 }
@@ -32,7 +40,7 @@ function label(value: unknown, path: string): string {
 function event(value: Record<string, unknown>, path: string): Event {
 	const occurredAt = label(value.occurred_at, `${path}.occurred_at`);
 	if (!DATE.test(occurredAt) || !Number.isFinite(Date.parse(occurredAt))) {
-		throw new Error(`${path}.occurred_at must be an ISO 8601 timestamp with a time zone.`);
+		throw new TraceInputError(`${path}.occurred_at must be an ISO 8601 timestamp with a time zone.`);
 	}
 	return {
 		actor_id: label(value.actor_id, `${path}.actor_id`),
@@ -45,13 +53,13 @@ function event(value: Record<string, unknown>, path: string): Event {
 function modelCall(value: unknown, path: string): IDataObject {
 	const dut = object(value, path);
 	if (typeof dut.agent_uuid !== 'string' || !UUID.test(dut.agent_uuid)) {
-		throw new Error(`${path}.agent_uuid must identify a registered AITS agent.`);
+		throw new TraceInputError(`${path}.agent_uuid must identify a registered AITS agent.`);
 	}
 	if (typeof dut.config_cid !== 'string' || !CID.test(dut.config_cid)) {
-		throw new Error(`${path}.config_cid must be a 64-character hexadecimal AITS config CID.`);
+		throw new TraceInputError(`${path}.config_cid must be a 64-character hexadecimal AITS config CID.`);
 	}
 	if (typeof dut.input_context !== 'string' || typeof dut.agent_output !== 'string') {
-		throw new Error(`${path} requires input_context and agent_output text or digest strings.`);
+		throw new TraceInputError(`${path} requires input_context and agent_output text or digest strings.`);
 	}
 	const result: IDataObject = {
 		agent_uuid: dut.agent_uuid,
@@ -62,7 +70,7 @@ function modelCall(value: unknown, path: string): IDataObject {
 	};
 	if (dut.business_object_keys !== undefined) {
 		if (!Array.isArray(dut.business_object_keys)) {
-			throw new Error(`${path}.business_object_keys must be an array of strings.`);
+			throw new TraceInputError(`${path}.business_object_keys must be an array of strings.`);
 		}
 		result.business_object_keys = dut.business_object_keys.map((key, index) =>
 			label(key, `${path}.business_object_keys[${index}]`),
@@ -79,18 +87,18 @@ export function parseTrace(value: unknown): { root: Event; steps: Step[] } {
 		} catch {
 			input = undefined;
 		}
-		if (input === undefined) throw new UserError('Execution Trace must contain valid JSON.');
+		if (input === undefined) throw new TraceInputError('Execution Trace must contain valid JSON.');
 	}
 	const trace = object(input, 'Trace');
 	const root = event(object(trace.root, 'Trace root'), 'Trace root');
-	if (!Array.isArray(trace.steps)) throw new Error('Trace steps must be an array.');
+	if (!Array.isArray(trace.steps)) throw new TraceInputError('Trace steps must be an array.');
 	let previousTime = Date.parse(root.occurred_at);
 	const steps = trace.steps.map((value, index) => {
 		const path = `Trace step ${index + 1}`;
 		const fields = object(value, path);
 		const step: Step = event(fields, path);
 		const time = Date.parse(step.occurred_at);
-		if (time < previousTime) throw new Error(`${path} occurs before its predecessor.`);
+		if (time < previousTime) throw new TraceInputError(`${path} occurs before its predecessor.`);
 		previousTime = time;
 		if (fields.dut !== undefined) step.dut = modelCall(fields.dut, `${path}.dut`);
 		return step;

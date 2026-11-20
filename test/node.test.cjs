@@ -29,11 +29,13 @@ const trace = {
 	}],
 };
 
-function execute(operation, parameter, send, { serverUrl = 'http://aits:8000/', continueOnFail = false } = {}) {
+function execute(operation, parameter, send, {
+	serverUrl = 'http://aits:8000/', apiKey = 'fixture-key', continueOnFail = false, recordingFailure = 'warn',
+} = {}) {
 	return new Aits().execute.call({
 		getInputData: () => [{ json: { preserved: true } }],
-		getNodeParameter: (name) => name === 'operation' ? operation : parameter,
-		getCredentials: async () => ({ serverUrl }),
+		getNodeParameter: (name) => ({ operation, recordingFailure })[name] ?? parameter,
+		getCredentials: async () => ({ serverUrl, apiKey }),
 		getNode: () => new Aits().description,
 		continueOnFail: () => continueOnFail,
 		helpers: {
@@ -76,6 +78,7 @@ test('record preserves the input and confirmed CIDs after a partial write', asyn
 	assert.deepEqual(item.json.aits, {
 		status: 'error', rootCid, stepCids: [], dutCids: [],
 		stage: 'lineage step 1 write', warning: 'AITS returned HTTP 503.',
+		code: 'service_unavailable', retryable: true, httpStatus: 503,
 	});
 });
 
@@ -85,6 +88,8 @@ test('malformed trace fails before sending a write', async () => {
 	});
 	assert.equal(item.json.aits.stage, 'trace validation');
 	assert.equal(item.json.aits.status, 'error');
+	assert.equal(item.json.aits.code, 'invalid_input');
+	assert.equal(item.json.aits.retryable, false);
 });
 
 test('verify sends the CID to the selected hosted URL and preserves an invalid verdict', async () => {
@@ -102,7 +107,44 @@ test('an unreachable recording endpoint returns a downstream warning', async () 
 		throw new Error('sensitive low-level details');
 	});
 	assert.match(item.json.aits.warning, /^Could not reach AITS/);
+	assert.equal(item.json.aits.code, 'transport_error');
+	assert.equal(item.json.aits.retryable, true);
 	assert.equal(item.json.preserved, true);
+});
+
+test('rate limits are retryable, authentication failures and missing CIDs are actionable', async () => {
+	for (const [operation, value, statusCode, code, retryable] of [
+		['recordExecution', trace, 429, 'rate_limited', true],
+		['recordExecution', trace, 401, 'authentication_failed', false],
+		['verifyRecord', stepCid, 404, 'record_not_found', false],
+	]) {
+		const [[item]] = await execute(operation, value, () => ({
+			statusCode, body: { detail: 'never export server error bodies' },
+		}), { continueOnFail: true });
+		assert.equal(item.json.aits.code, code);
+		assert.equal(item.json.aits.retryable, retryable);
+		assert.equal(item.json.aits.httpStatus, statusCode);
+		assert.doesNotMatch(item.json.aits.warning, /never export/);
+	}
+});
+
+test('recording can fail the n8n node, or continue with a structured warning by default', async () => {
+	const fail = () => ({ statusCode: 429 });
+	await assert.rejects(
+		execute('recordExecution', trace, fail, { recordingFailure: 'fail' }),
+		{ name: 'NodeOperationError', message: 'AITS returned HTTP 429.' },
+	);
+	const [[item]] = await execute('recordExecution', trace, fail);
+	assert.equal(item.json.aits.status, 'error');
+});
+
+test('a missing service key fails before requests and an unexpected response is visible', async () => {
+	let requested = false;
+	const [[missing]] = await execute('recordExecution', trace, () => { requested = true; }, { apiKey: '' });
+	assert.equal(requested, false);
+	assert.equal(missing.json.aits.code, 'configuration_error');
+	const [[invalid]] = await execute('recordExecution', trace, () => ({ statusCode: 201, body: {} }));
+	assert.equal(invalid.json.aits.code, 'invalid_response');
 });
 
 test('credential attaches a bearer token only to the configured server', async () => {
