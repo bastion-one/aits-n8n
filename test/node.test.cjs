@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 const test = require('node:test');
 
 const { Aits } = require('../dist/nodes/Aits/Aits.node.js');
@@ -31,12 +32,14 @@ const trace = {
 
 function execute(operation, parameter, send, {
 	serverUrl = 'http://aits:8000/', apiKey = 'fixture-key', continueOnFail = false,
-	recordingFailure = 'warn', verifyAfterRecording = false,
+	recordingFailure = 'warn', verifyAfterRecording = false, options = {},
+	items = [{ json: { preserved: true } }], cancel,
 } = {}) {
 	return new Aits().execute.call({
-		getInputData: () => [{ json: { preserved: true } }],
-		getNodeParameter: (name) => ({ operation, recordingFailure, verifyAfterRecording })[name] ?? parameter,
+		getInputData: () => items,
+		getNodeParameter: (name) => ({ operation, recordingFailure, verifyAfterRecording, options })[name] ?? parameter,
 		getCredentials: async () => ({ serverUrl, apiKey }),
+		getExecutionCancelSignal: () => cancel,
 		getNode: () => new Aits().description,
 		continueOnFail: () => continueOnFail,
 		helpers: {
@@ -188,6 +191,107 @@ test('a negative or unavailable verification never acknowledges a completed writ
 		assert.equal(item.json.aits.retryable, retryable);
 		assert.equal(item.json.aits.lineageCid, rootCid);
 		assert.notEqual(item.json.aits.verified, true);
+	}
+});
+
+test('a batch preserves input order and pairing with only one HTTP request in flight per run', async () => {
+	const items = Array.from({ length: 100 }, (_, index) => ({ json: { index } }));
+	let inFlight = 0;
+	let requests = 0;
+	const [output] = await execute('recordExecution', trace, async ({ url, maxResponseBodyBytes, abortSignal }) => {
+		assert.equal(++inFlight, 1);
+		assert.equal(maxResponseBodyBytes, 8 * 1024 * 1024);
+		assert.ok(abortSignal instanceof AbortSignal);
+		requests++;
+		await Promise.resolve();
+		inFlight--;
+		return url.endsWith('/lineage/')
+			? { statusCode: 201, body: { cid: rootCid } }
+			: { statusCode: 201, body: { node: { cid: stepCid }, dut: { cid: dutCid } } };
+	}, { items });
+	assert.equal(requests, 200);
+	assert.deepEqual(output.map((item) => item.json.index), items.map((item) => item.json.index));
+	assert.ok(output.every((item, index) => item.pairedItem.item === index && item.json.aits.status === 'recorded'));
+});
+
+test('the shared execution budget caps request timeouts and stops sending subsequent items', async (t) => {
+	let now = 0;
+	t.mock.method(performance, 'now', () => now);
+	const items = [{ json: { index: 0 } }, { json: { index: 1 } }];
+	const timeouts = [];
+	const [[partial, skipped]] = await execute('recordExecution', trace, ({ timeout }) => {
+		timeouts.push(timeout);
+		if (timeouts.length === 1) {
+			now = 750;
+			return { statusCode: 201, body: { cid: rootCid } };
+		}
+		now = 1100;
+		throw Object.assign(new Error('private transport detail'), { code: 'ETIMEDOUT' });
+	}, { items, options: { executionBudgetSeconds: 1 } });
+	assert.deepEqual(timeouts, [1000, 250]);
+	assert.equal(partial.json.aits.code, 'execution_budget_exceeded');
+	assert.equal(partial.json.aits.rootCid, rootCid);
+	assert.equal(partial.json.aits.retryable, true);
+	assert.equal(skipped.json.aits.code, 'execution_budget_exceeded');
+	assert.equal(skipped.json.aits.stage, 'execution budget');
+	assert.equal(skipped.json.index, 1);
+});
+
+test('a request timeout is retryable and n8n cancellation stops further requests', async () => {
+	const [[timedOut]] = await execute('recordExecution', trace, ({ timeout }) => {
+		assert.equal(timeout, 1000);
+		throw Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' });
+	}, { options: { requestTimeoutSeconds: 1 } });
+	assert.equal(timedOut.json.aits.code, 'request_timeout');
+	assert.equal(timedOut.json.aits.retryable, true);
+
+	const controller = new AbortController();
+	await assert.rejects(execute('recordExecution', trace, ({ abortSignal }) => {
+		controller.abort();
+		assert.equal(abortSignal.aborted, true);
+		return { statusCode: 201, body: { cid: rootCid } };
+	}, { cancel: controller.signal }), { name: 'NodeOperationError', message: 'The n8n execution was cancelled.' });
+});
+
+test('oversize, too-long and overly wide traces are rejected before a root write', async () => {
+	const large = structuredClone(trace.steps[0]);
+	large.dut.input_context = 'a'.repeat(900_000);
+	large.dut.agent_output = 'b'.repeat(900_000);
+	const inputs = [
+		[{ ...trace, steps: [large, large, large] }, {}, /4 MiB/],
+		[' '.repeat(4 * 1024 * 1024 + 1), {}, /4 MiB/],
+		[{ ...trace, steps: [trace.steps[0], trace.steps[0]] }, { maxTraceSteps: 1 }, /1-step limit/],
+		[{ ...trace, root: { ...trace.root, step_id: 'a'.repeat(2049) } }, {}, /2048 characters/],
+	];
+	for (const [input, options, warning] of inputs) {
+		let requests = 0;
+		const [[item]] = await execute('recordExecution', input, () => { requests++; }, { options });
+		assert.equal(requests, 0);
+		assert.equal(item.json.aits.code, 'invalid_input');
+		assert.match(item.json.aits.warning, warning);
+	}
+});
+
+test('model-text policies only send the digest or omission markers and result-only strips the source item', async () => {
+	const source = structuredClone(trace);
+	source.steps[0].dut.input_context = 'private model input';
+	source.steps[0].dut.agent_output = 'private model output';
+	source.steps[0].dut.secret = 'private extra field';
+	const binary = { data: { data: 'dGVzdA==', mimeType: 'text/plain' } };
+	const items = [{ json: { source }, binary }];
+	for (const policy of ['digest', 'omit']) {
+		const [[item]] = await execute('recordExecution', source, ({ url, body }) => {
+			if (url.endsWith('/lineage/')) return { statusCode: 201, body: { cid: rootCid } };
+			for (const field of ['input_context', 'agent_output']) {
+				const hash = createHash('sha256').update(source.steps[0].dut[field]).digest('hex');
+				assert.equal(body.dut[field], policy === 'digest' ? `sha256:${hash}` : '[omitted]');
+			}
+			assert.doesNotMatch(JSON.stringify(body), /private/);
+			return { statusCode: 201, body: { node: { cid: stepCid }, dut: { cid: dutCid } } };
+		}, { items, options: { modelText: policy, resultOnly: true } });
+		assert.deepEqual(Object.keys(item.json), ['aits']);
+		assert.equal(item.binary, undefined);
+		assert.equal(item.json.aits.status, 'recorded');
 	}
 });
 

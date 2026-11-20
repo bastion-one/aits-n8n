@@ -163,15 +163,40 @@ before reporting a result. Recovery is at least once. A retried trace can add
 commit-log observations even when it returns the same CIDs. Set retention for
 delivered rows according to your audit policy.
 
+## Load and time limits
+
+The node sends one request at a time per execution. Each trace needs one root
+write and one write per step, plus a read when **Verify After Recording** is
+enabled. Limit concurrent executions separately in n8n, and benchmark against
+the target AITS instance with representative traces.
+
+**Options** exposes a 10-second request timeout and a 60-second budget shared
+by all items and requests in the node run. The maximum budget is 240 seconds.
+When it runs out, warning mode returns `execution_budget_exceeded` for
+unfinished and skipped items. Treat an interrupted write as potentially
+committed and replay the original trace and timestamps. The durable worker's
+five-minute lease leaves time to acknowledge after the node's request budget.
+
+The default limit is 200 steps per trace and can be raised to 1,000. Trace JSON
+is capped at 4 MiB and buffered responses at 8 MiB. Oversize traces fail before
+the root write. Split workloads at meaningful trace boundaries.
+
 ## Data sent to AITS
 
 The node sends the mapped event fields and the optional model-call fields to
-the selected endpoint. Prepare the trace before passing it to the node.
-Remove personal data, credentials, and sensitive text from the payload. To
-record a digest instead of prompt or response text, hash it upstream and put
-the resulting string in `input_context` or `agent_output`. AITS then stores
-and verifies the record containing the digest. It has no original text to
-compare against unless you supply that separately.
+the selected endpoint. **Options → Model Text** can send the supplied model
+input and output, replace them with an omission marker, or store a
+`sha256:` digest of each. AITS verifies the record containing the digest.
+Model Text only applies to those two fields. Review labels, step IDs, and
+business object keys for sensitive data as well.
+
+**Result Only** strips the source JSON and binary data from this node's output.
+Upstream nodes, n8n execution history, and the durable outbox may still retain
+their inputs. Redact before enqueueing or before the data enters n8n if those
+copies are out of scope for retention. If the producer already sends digests,
+leave the worker's Model Text on **As Provided** to keep the original trace
+stable across attempts. Keep **Result Only** off in the durable worker so it
+can pass the delivery key and lease token to PostgreSQL.
 
 ## Development and release
 

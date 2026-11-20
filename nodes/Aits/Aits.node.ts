@@ -13,6 +13,7 @@ import { aitsServerUrl, aitsServiceKey } from '../../shared/serverUrl';
 import {
 	aitsRequest, requireVerifiedLineage, responseCid, responseObject, verifyRecord, type AitsRequest,
 } from './api';
+import { deliveryOptions, readDeliveryOptions, remainingBudget } from './limits';
 import { parseTrace } from './trace';
 
 export class Aits implements INodeType {
@@ -90,25 +91,36 @@ export class Aits implements INodeType {
 				displayOptions: { show: { operation: ['verifyRecord'] } },
 				description: '64-character hexadecimal content identifier to verify',
 			},
+			deliveryOptions,
 		],
 	};
 
 	async execute(this: IExecuteFunctions): Promise<INodeExecutionData[][]> {
 		const items = this.getInputData();
 		const output: INodeExecutionData[] = [];
+		if (items.length === 0) return [output];
+		const options = readDeliveryOptions(this.getNodeParameter('options', 0, {}) as IDataObject);
+		const deadline = performance.now() + options.executionBudget;
+		const cancel = this.getExecutionCancelSignal();
 		for (const [itemIndex, item] of items.entries()) {
 			const operation = this.getNodeParameter('operation', itemIndex);
 			const record = operation === 'recordExecution';
 			const failRecording = record && this.getNodeParameter('recordingFailure', itemIndex, 'warn') === 'fail';
 			const result: IDataObject = {};
-			let stage = 'connection';
+			let stage = 'execution budget';
 			try {
+				remainingBudget(deadline);
+				stage = 'connection';
 				const credentials = await this.getCredentials('aitsApi', itemIndex);
 				aitsServiceKey(credentials.apiKey);
-				const request = aitsRequest(this, aitsServerUrl(credentials.serverUrl));
+				const request = aitsRequest(
+					this, aitsServerUrl(credentials.serverUrl), options.requestTimeout, deadline, cancel,
+				);
 				if (record) {
 					stage = 'trace validation';
-					const trace = parseTrace(this.getNodeParameter('executionTrace', itemIndex));
+					const trace = parseTrace(
+						this.getNodeParameter('executionTrace', itemIndex), options.maxTraceSteps, options.modelText,
+					);
 					await recordTrace(request, trace, result, (nextStage) => { stage = nextStage; });
 					if (this.getNodeParameter('verifyAfterRecording', itemIndex, false)) {
 						stage = 'record verification';
@@ -126,7 +138,7 @@ export class Aits implements INodeType {
 					: stage === 'connection'
 						? new AitsFailure('Check the selected AITS credential.', 'configuration_error')
 						: new AitsFailure('The AITS operation failed.', 'unexpected_error');
-				if (failRecording || (!record && !this.continueOnFail())) {
+				if (cancel?.aborted || failRecording || (!record && !this.continueOnFail())) {
 					throw new NodeOperationError(this.getNode(), failure.message, {
 						itemIndex,
 						description: `AITS ${stage} (${failure.code})`,
@@ -140,8 +152,8 @@ export class Aits implements INodeType {
 				if (failure.httpStatus !== undefined) result.httpStatus = failure.httpStatus;
 			}
 			output.push({
-				json: { ...item.json, aits: result },
-				binary: item.binary,
+				json: options.resultOnly ? { aits: result } : { ...item.json, aits: result },
+				binary: options.resultOnly ? undefined : item.binary,
 				pairedItem: { item: itemIndex },
 			});
 		}

@@ -7,6 +7,9 @@ export type FailureCode =
 	| 'rate_limited'
 	| 'service_unavailable'
 	| 'transport_error'
+	| 'request_timeout'
+	| 'execution_budget_exceeded'
+	| 'execution_cancelled'
 	| 'invalid_response'
 	| 'integrity_failed'
 	| 'unexpected_error';

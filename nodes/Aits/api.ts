@@ -1,6 +1,7 @@
 import type { IDataObject, IExecuteFunctions } from 'n8n-workflow';
 
 import { AitsFailure } from '../../shared/failure';
+import { MAX_RESPONSE_BYTES, remainingBudget } from './limits';
 import { CID } from './trace';
 
 export type AitsRequest = (
@@ -9,21 +10,53 @@ export type AitsRequest = (
 	body?: IDataObject,
 ) => Promise<unknown>;
 
-export function aitsRequest(context: IExecuteFunctions, baseUrl: string): AitsRequest {
+export function aitsRequest(
+	context: IExecuteFunctions,
+	baseUrl: string,
+	requestTimeout: number,
+	deadline: number,
+	cancel: AbortSignal | undefined,
+): AitsRequest {
 	return async (path, method = 'GET', body) => {
+		const remaining = remainingBudget(deadline);
+		const timeout = Math.min(requestTimeout, remaining);
+		const timer = AbortSignal.timeout(timeout);
+		const abortSignal = cancel ? AbortSignal.any([cancel, timer]) : timer;
+		if (cancel?.aborted) {
+			throw new AitsFailure('The n8n execution was cancelled.', 'execution_cancelled', true);
+		}
 		const response = await context.helpers.httpRequestWithAuthentication
 			.call(context, 'aitsApi', {
 				url: baseUrl + path,
 				method,
 				body,
 				json: true,
-				timeout: 10000,
+				timeout,
+				abortSignal,
+				maxResponseBodyBytes: MAX_RESPONSE_BYTES,
 				disableFollowRedirect: true,
 				returnFullResponse: true,
 				ignoreHttpStatusErrors: true,
 			})
-			.catch(() => undefined);
-		if (!response) {
+			.catch((error: unknown) => {
+				return { error };
+			});
+		if (cancel?.aborted) {
+			throw new AitsFailure('The n8n execution was cancelled.', 'execution_cancelled', true);
+		}
+		if (timer.aborted) {
+			remainingBudget(deadline);
+			throw new AitsFailure('The AITS request timed out.', 'request_timeout', true);
+		}
+		if (!response || typeof response !== 'object') {
+			throw new AitsFailure('AITS returned an unexpected response.', 'invalid_response');
+		}
+		if ('error' in response) {
+			const error = response.error;
+			if (error instanceof Error && 'code' in error && ['ECONNABORTED', 'ETIMEDOUT'].includes(String(error.code))) {
+				remainingBudget(deadline);
+				throw new AitsFailure('The AITS request timed out.', 'request_timeout', true);
+			}
 			throw new AitsFailure(
 				'Could not reach AITS. Check the server URL, network, and TLS settings.',
 				'transport_error',
