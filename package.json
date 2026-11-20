@@ -1,0 +1,53 @@
+{
+  "name": "n8n-nodes-aits",
+  "version": "0.1.0",
+  "description": "Record and verify execution lineage against a local or hosted AITS ledger.",
+  "license": "MIT",
+  "author": {
+    "name": "Bastion One",
+    "email": "info@bastion-one.com"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bastion-one/aits-n8n.git"
+  },
+  "homepage": "https://github.com/bastion-one/aits-n8n#readme",
+  "keywords": [
+    "n8n-community-node-package",
+    "aits",
+    "lineage"
+  ],
+  "scripts": {
+    "build": "n8n-node build",
+    "dev": "n8n-node dev",
+    "lint": "n8n-node lint",
+    "test": "npm run build && node --test test/*.test.cjs"
+  },
+  "files": [
+    "dist",
+    "examples"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "n8n": {
+    "n8nNodesApiVersion": 1,
+    "strict": true,
+    "credentials": [
+      "dist/credentials/AitsApi.credentials.js"
+    ],
+    "nodes": [
+      "dist/nodes/Aits/Aits.node.js"
+    ]
+  },
+  "devDependencies": {
+    "@n8n/node-cli": "0.57.4",
+    "eslint": "9.39.4",
+    "prettier": "3.8.3",
+    "typescript": "5.9.3",
+    "n8n-workflow": "2.47.1"
+  },
+  "peerDependencies": {
+    "n8n-workflow": "*"
+  }
+}

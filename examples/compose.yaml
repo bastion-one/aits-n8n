@@ -1,0 +1,52 @@
+name: aits-n8n-example
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    pull_policy: never
+    environment:
+      POSTGRES_USER: aits
+      POSTGRES_PASSWORD: local-aits-database
+      POSTGRES_DB: aits
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD, pg_isready, -U, aits, -d, aits]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  aits:
+    image: ${AITS_IMAGE:-aits-server:0.3.0}
+    pull_policy: never
+    environment:
+      DATABASE_URL: postgresql+psycopg://aits:local-aits-database@postgres:5432/aits
+      AUTH_DISABLED: 'false'
+      AUTH_SERVICE_KEYS: 'n8n-local:${AITS_SERVICE_KEY:?Set AITS_SERVICE_KEY for this local ledger}'
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=2).close()"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  n8n:
+    image: ${N8N_IMAGE:-n8nio/n8n:2.47.5}
+    pull_policy: never
+    environment:
+      N8N_DIAGNOSTICS_ENABLED: 'false'
+      N8N_VERSION_NOTIFICATIONS_ENABLED: 'false'
+      N8N_TEMPLATES_ENABLED: 'false'
+    ports:
+      - '127.0.0.1:${N8N_PORT:-5680}:5678'
+    volumes:
+      - n8n-data:/home/node/.n8n
+    depends_on:
+      aits:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
+  n8n-data:

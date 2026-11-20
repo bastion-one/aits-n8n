@@ -1,0 +1,158 @@
+{
+  "name": "AITS offline record and verify",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "0ee4ca24-3a04-446b-be31-735765212046",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const executionKey = 'fixture:' + $execution.id;\nreturn [{\n  json: {\n    trace: {\n      root: {\n        actor_id: 'n8n',\n        step_id: executionKey,\n        transformation: 'offline_fixture',\n        occurred_at: '2026-01-01T00:00:00Z',\n      },\n      steps: [{\n        actor_id: 'n8n',\n        step_id: 'fixture-step',\n        transformation: 'validated_fixture',\n        occurred_at: '2026-01-01T00:00:01Z',\n      }],\n    },\n  },\n}];"
+      },
+      "id": "20e976d2-4140-4895-8691-8a439ee5a296",
+      "name": "Create Fixture Trace",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "recordExecution",
+        "executionTrace": "={{ JSON.stringify($json.trace) }}"
+      },
+      "id": "75efc978-0f52-4f43-98a4-817bd9dcf593",
+      "name": "Record Execution",
+      "type": "n8n-nodes-aits.aits",
+      "typeVersion": 1,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "839d7c08-c0a7-40d9-acd9-43bc6f55113c",
+              "leftValue": "={{ $json.aits.status }}",
+              "rightValue": "recorded",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "322a6562-2be3-43bf-947b-a02f1decae3b",
+      "name": "Recording Succeeded",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        720,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "verifyRecord",
+        "recordCid": "={{ $json.aits.lineageCid }}"
+      },
+      "id": "000c1c8c-4df7-4df9-a5c4-a906c04a6c7b",
+      "name": "Verify Record",
+      "type": "n8n-nodes-aits.aits",
+      "typeVersion": 1,
+      "position": [
+        960,
+        -80
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "7a95c4df-66df-473c-ae1b-9ff99a5df772",
+      "name": "Review Recording Warning",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        960,
+        100
+      ]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Create Fixture Trace",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Fixture Trace": {
+      "main": [
+        [
+          {
+            "node": "Record Execution",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record Execution": {
+      "main": [
+        [
+          {
+            "node": "Recording Succeeded",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recording Succeeded": {
+      "main": [
+        [
+          {
+            "node": "Verify Record",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Review Recording Warning",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
