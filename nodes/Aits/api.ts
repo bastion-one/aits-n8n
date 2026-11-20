@@ -77,3 +77,12 @@ export async function verifyRecord(request: AitsRequest, cid: string, result: ID
 	result.propertyViolated = typeof response.property_violated === 'string' ? response.property_violated : null;
 	result.message = typeof response.message === 'string' ? response.message : null;
 }
+
+export async function requireVerifiedLineage(request: AitsRequest, result: IDataObject): Promise<void> {
+	const verification: IDataObject = {};
+	await verifyRecord(request, responseCid(result.lineageCid), verification);
+	result.verified = verification.valid;
+	if (!verification.valid) {
+		throw new AitsFailure('AITS could not verify the recorded lineage.', 'integrity_failed');
+	}
+}

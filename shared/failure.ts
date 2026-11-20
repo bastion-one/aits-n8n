@@ -8,6 +8,7 @@ export type FailureCode =
 	| 'service_unavailable'
 	| 'transport_error'
 	| 'invalid_response'
+	| 'integrity_failed'
 	| 'unexpected_error';
 
 /** Carries a public diagnostic. Never put a response body or request options here. */

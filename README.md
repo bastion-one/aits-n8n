@@ -95,6 +95,9 @@ explicitly pins the model call to that configuration when the trace is replayed.
 The node adds `aits` to the original item. On success, it contains
 `status: "recorded"`, `rootCid`, `lineageCid`, `stepCids`, and `dutCids`.
 `lineageCid` identifies the last step, or the root for a trace with no steps.
+Turn on **Verify After Recording** to set `aits.verified: true` before
+reporting the trace as recorded. An invalid verdict returns an integrity
+failure. The written CID remains available for investigation.
 
 By default, **Recording Failure → Continue With Warning** keeps the item
 flowing and sets `status: "error"`, `stage`, `warning`, `code`, and
@@ -120,6 +123,46 @@ response supplies `aits.cid`, `aits.valid`, `aits.propertyViolated`, and
 such as an unknown CID or an unreachable endpoint, follows n8n's node error
 settings. Use the ledger that holds the record you want to verify.
 
+## Durable delivery for audit workflows
+
+For flows that must account for each trace, enqueue it before acknowledging
+the source event. Use a durable PostgreSQL instance and install
+[production-outbox.sql](examples/production-outbox.sql) once. Use a separate
+outbox database for each destination ledger, grant only the database access
+needed by the workflows, and monitor and back up the database.
+
+In the producer workflow, use a PostgreSQL **Execute Query** node with bound
+parameters. Provide a stable, unique delivery key and a redacted, fully mapped
+trace. Keep the original timestamps, agent ID, and config CID on replay.
+
+```sql
+SELECT aits_delivery.enqueue($1::text, $2::jsonb) AS state;
+```
+
+For an incoming item with `deliveryKey` and `trace`, use
+`={{ [$json.deliveryKey, JSON.stringify($json.trace)] }}` as **Query Parameters**.
+Reusing the same key with the same trace returns its existing state. A
+different trace under an existing key raises an error. If the business change
+and outbox use the same PostgreSQL database, enqueue in the business
+transaction. For an external side effect, reconcile by source event ID if a
+crash could occur between that side effect and the enqueue.
+
+Import [production-worker.json](examples/production-worker.json), select the
+outbox PostgreSQL credential for both database nodes, and select the destination
+ledger's **AITS API** credential. Run it manually first. Once activated, the
+example claims one delivery per minute. Add an n8n error workflow to notify
+operators when delivery requires attention.
+
+The worker marks a trace delivered only after AITS verifies the final CID.
+Transient failures retry with backoff, and crashed workers release their claim
+when the five-minute lease expires. A stale worker's acknowledgement cannot
+finish a newer claim. After eight attempts or a permanent error, the trace
+stays in the outbox as `dead` for investigation. Monitor dead rows and overdue
+deliveries independently of workflow alerts, especially for workers that exit
+before reporting a result. Recovery is at least once. A retried trace can add
+commit-log observations even when it returns the same CIDs. Set retention for
+delivered rows according to your audit policy.
+
 ## Data sent to AITS
 
 The node sends the mapped event fields and the optional model-call fields to
@@ -134,6 +177,8 @@ compare against unless you supply that separately.
 
 Run `npm ci`, `npm run lint`, `npm test`, and `npm pack --dry-run` before
 cutting a release. Use `npm run dev` to open the node in a local editor.
+To check outbox recovery on an empty disposable PostgreSQL database, run
+`psql -X -v ON_ERROR_STOP=1 -f examples/production-outbox.sql -f test/outbox.test.sql`.
 
 Configure npm Trusted Publishing for the public Bastion One repository and
 `publish.yml`. The workflow publishes a version-matched tag such as

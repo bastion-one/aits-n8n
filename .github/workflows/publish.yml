@@ -14,6 +14,18 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: aits
+          POSTGRES_PASSWORD: release-test-only
+          POSTGRES_DB: aits_test
+        options: >-
+          --health-cmd "pg_isready -U aits -d aits_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -24,6 +36,12 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm test
+      - name: Test durable outbox
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          cat examples/production-outbox.sql test/outbox.test.sql |
+            docker exec -i "$POSTGRES_CONTAINER" psql -X -U aits -d aits_test -v ON_ERROR_STOP=1
       - run: npx --yes @n8n/scan-community-package@0.44.0 .
       - name: Check release tag
         run: test "$GITHUB_REF_NAME" = "v$(node -p 'require("./package.json").version')"

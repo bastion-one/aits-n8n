@@ -30,11 +30,12 @@ const trace = {
 };
 
 function execute(operation, parameter, send, {
-	serverUrl = 'http://aits:8000/', apiKey = 'fixture-key', continueOnFail = false, recordingFailure = 'warn',
+	serverUrl = 'http://aits:8000/', apiKey = 'fixture-key', continueOnFail = false,
+	recordingFailure = 'warn', verifyAfterRecording = false,
 } = {}) {
 	return new Aits().execute.call({
 		getInputData: () => [{ json: { preserved: true } }],
-		getNodeParameter: (name) => ({ operation, recordingFailure })[name] ?? parameter,
+		getNodeParameter: (name) => ({ operation, recordingFailure, verifyAfterRecording })[name] ?? parameter,
 		getCredentials: async () => ({ serverUrl, apiKey }),
 		getNode: () => new Aits().description,
 		continueOnFail: () => continueOnFail,
@@ -145,6 +146,49 @@ test('a missing service key fails before requests and an unexpected response is 
 	assert.equal(missing.json.aits.code, 'configuration_error');
 	const [[invalid]] = await execute('recordExecution', trace, () => ({ statusCode: 201, body: {} }));
 	assert.equal(invalid.json.aits.code, 'invalid_response');
+});
+
+test('verified delivery survives a partial write and retries the exact same payload', async () => {
+	let attempts = 0;
+	const attemptedBodies = [];
+	const send = ({ method, url, body }) => {
+		if (method === 'GET') {
+			assert.equal(url, `http://aits:8000/verify/${stepCid}/`);
+			return { statusCode: 200, body: { cid: stepCid, valid: true } };
+		}
+		attemptedBodies.push(body);
+		if (url.endsWith('/lineage/')) return { statusCode: 201, body: { cid: rootCid } };
+		if (++attempts === 1) return { statusCode: 503 };
+		return { statusCode: 201, body: { node: { cid: stepCid }, dut: { cid: dutCid } } };
+	};
+	const options = { verifyAfterRecording: true };
+	const [[partial]] = await execute('recordExecution', trace, send, options);
+	assert.equal(partial.json.aits.rootCid, rootCid);
+	assert.equal(partial.json.aits.retryable, true);
+	assert.equal(partial.json.aits.verified, undefined);
+	const [[complete]] = await execute('recordExecution', trace, send, options);
+	assert.equal(complete.json.aits.status, 'recorded');
+	assert.equal(complete.json.aits.verified, true);
+	assert.equal(complete.json.aits.lineageCid, stepCid);
+	assert.deepEqual(attemptedBodies.slice(0, 2), attemptedBodies.slice(2));
+});
+
+test('a negative or unavailable verification never acknowledges a completed write', async () => {
+	for (const [valid, statusCode, code, retryable] of [
+		[false, 200, 'integrity_failed', false],
+		[null, 503, 'service_unavailable', true],
+	]) {
+		const [[item]] = await execute('recordExecution', { ...trace, steps: [] }, ({ method }) => (
+			method === 'GET'
+				? { statusCode, body: { cid: rootCid, valid } }
+				: { statusCode: 201, body: { cid: rootCid } }
+		), { verifyAfterRecording: true });
+		assert.equal(item.json.aits.status, 'error');
+		assert.equal(item.json.aits.code, code);
+		assert.equal(item.json.aits.retryable, retryable);
+		assert.equal(item.json.aits.lineageCid, rootCid);
+		assert.notEqual(item.json.aits.verified, true);
+	}
 });
 
 test('credential attaches a bearer token only to the configured server', async () => {

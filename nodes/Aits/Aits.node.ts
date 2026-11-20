@@ -10,7 +10,9 @@ import {
 
 import { AitsFailure } from '../../shared/failure';
 import { aitsServerUrl, aitsServiceKey } from '../../shared/serverUrl';
-import { aitsRequest, responseCid, responseObject, verifyRecord, type AitsRequest } from './api';
+import {
+	aitsRequest, requireVerifiedLineage, responseCid, responseObject, verifyRecord, type AitsRequest,
+} from './api';
 import { parseTrace } from './trace';
 
 export class Aits implements INodeType {
@@ -72,6 +74,14 @@ export class Aits implements INodeType {
 				description: 'Whether to return a warning with the input item or use the node error settings',
 			},
 			{
+				displayName: 'Verify After Recording',
+				name: 'verifyAfterRecording',
+				type: 'boolean',
+				default: false,
+				displayOptions: { show: { operation: ['recordExecution'] } },
+				description: 'Whether to verify the final lineage CID before reporting the trace as recorded',
+			},
+			{
 				displayName: 'Record CID',
 				name: 'recordCid',
 				type: 'string',
@@ -100,6 +110,10 @@ export class Aits implements INodeType {
 					stage = 'trace validation';
 					const trace = parseTrace(this.getNodeParameter('executionTrace', itemIndex));
 					await recordTrace(request, trace, result, (nextStage) => { stage = nextStage; });
+					if (this.getNodeParameter('verifyAfterRecording', itemIndex, false)) {
+						stage = 'record verification';
+						await requireVerifiedLineage(request, result);
+					}
 					result.status = 'recorded';
 				} else {
 					stage = 'record verification';

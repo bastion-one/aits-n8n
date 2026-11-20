@@ -1,0 +1,253 @@
+{
+  "name": "AITS durable delivery worker",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "ea328bac-91ce-4490-b68f-000000000001",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -210,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 1
+            }
+          ]
+        }
+      },
+      "id": "ea328bac-91ce-4490-b68f-000000000002",
+      "name": "Poll Outbox",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -210,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT delivery_key, trace, lease_token FROM aits_delivery.claim()",
+        "options": {}
+      },
+      "id": "ea328bac-91ce-4490-b68f-000000000003",
+      "name": "Claim Delivery",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "ea328bac-91ce-4490-b68f-000000000004",
+              "leftValue": "={{ $json.lease_token ?? '' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "ea328bac-91ce-4490-b68f-000000000005",
+      "name": "Delivery Claimed",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        210,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "recordExecution",
+        "recordingFailure": "warn",
+        "verifyAfterRecording": true,
+        "executionTrace": "={{ JSON.stringify($json.trace) }}"
+      },
+      "id": "ea328bac-91ce-4490-b68f-000000000006",
+      "name": "Record and Verify",
+      "type": "n8n-nodes-aits.aits",
+      "typeVersion": 1,
+      "position": [
+        420,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT coalesce(f.state, 'lease_lost') AS state, f.failure_code, f.lineage_cid FROM (SELECT 1) AS input LEFT JOIN LATERAL aits_delivery.finish($1::text, $2::uuid, $3::jsonb) AS f ON true",
+        "options": {
+          "queryReplacement": "={{ [$json.delivery_key, $json.lease_token, JSON.stringify($json.aits)] }}"
+        }
+      },
+      "id": "ea328bac-91ce-4490-b68f-000000000007",
+      "name": "Finish Delivery",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        630,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "ea328bac-91ce-4490-b68f-000000000008",
+              "leftValue": "={{ ['dead', 'lease_lost'].includes($json.state) ? 'attention' : 'ok' }}",
+              "rightValue": "attention",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "ea328bac-91ce-4490-b68f-000000000009",
+      "name": "Needs Attention",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        840,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "errorMessage": "={{ 'AITS outbox delivery requires attention: ' + $json.state + ' (' + ($json.failure_code ?? 'lease_lost') + ').' }}"
+      },
+      "id": "ea328bac-91ce-4490-b68f-000000000010",
+      "name": "Raise Delivery Error",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        1050,
+        -100
+      ]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Claim Delivery",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Poll Outbox": {
+      "main": [
+        [
+          {
+            "node": "Claim Delivery",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim Delivery": {
+      "main": [
+        [
+          {
+            "node": "Delivery Claimed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record and Verify": {
+      "main": [
+        [
+          {
+            "node": "Finish Delivery",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Finish Delivery": {
+      "main": [
+        [
+          {
+            "node": "Needs Attention",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Delivery Claimed": {
+      "main": [
+        [
+          {
+            "node": "Record and Verify",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Needs Attention": {
+      "main": [
+        [
+          {
+            "node": "Raise Delivery Error",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false
+  }
+}
