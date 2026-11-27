@@ -76,6 +76,30 @@ also needs a local model or another local source for its trace.
    `http://aits:8000` and the same service key. Import the fixture workflow.
    The stack keeps AITS records and n8n settings in named Docker volumes.
 
+## Record a live issue-triage run
+
+The [triage example](examples/triage/) sends a synthetic GitHub issue to a chat model, checks the model’s proposal, and records the model input, output, and decision as an AITS trace. It uses **Record Execution** followed by **Verify Record**.
+
+1. Start the [local stack](#start-a-local-stack), install the packaged node, and create the n8n owner account. Keep the shell’s `AITS_SERVICE_KEY` set to the same key used to start Compose.
+2. Choose a provider. With Ollama, start the server and run `ollama pull granite4.2:3b` on the machine hosting Ollama. Docker Desktop reaches it at `http://host.docker.internal:11434`. Set `OLLAMA_BASE_URL` if n8n needs a different address.
+
+   | `MODEL_PROVIDER` | Shell settings | Default model |
+   | --- | --- | --- |
+   | `ollama` (default) | Optional `OLLAMA_BASE_URL` and `OLLAMA_MODEL` | `granite4.2:3b` |
+   | `anthropic` | `ANTHROPIC_API_KEY`, optional `ANTHROPIC_MODEL` | `claude-haiku-5-5` |
+   | `openai` | `OPENAI_API_KEY`, optional `OPENAI_MODEL` | `gpt-4.1-mini` |
+
+3. Export the selected settings in your shell. For example, set `MODEL_PROVIDER=anthropic` with `export MODEL_PROVIDER=anthropic` in Bash or `$env:MODEL_PROVIDER = 'anthropic'` in PowerShell. Set the corresponding API key in the shell before running the command. The provider key is stored in an n8n credential. Stop the local n8n service while the import writes to its SQLite database, then start it again.
+
+   ```sh
+   docker compose -f examples/compose.yaml stop n8n
+   docker compose -f examples/compose.yaml run --rm --no-deps -T --entrypoint node -e AITS_SERVICE_KEY -e AITS_URL -e MODEL_PROVIDER -e OLLAMA_BASE_URL -e OLLAMA_MODEL -e ANTHROPIC_API_KEY -e ANTHROPIC_MODEL -e OPENAI_API_KEY -e OPENAI_MODEL n8n /opt/aits-triage/setup.mjs
+   docker compose -f examples/compose.yaml start n8n
+   ```
+
+   The command registers the demo agent and its configuration on the destination ledger, then imports the workflow and credentials into n8n. It defaults to the Compose AITS service at `http://aits:8000`. To use a hosted ledger, set `AITS_URL` and pass its service key as `AITS_SERVICE_KEY` to the setup command. Run setup again to switch providers or models and register the matching configuration. Each import creates a separate workflow and leaves earlier runs and ledger records available.
+4. Refresh the n8n editor, open **Issue triage ledger demo** for the selected provider, and run it from **Manual Trigger**. **Record Execution** returns the lineage CID and a model-call DUT CID. **Verify Record** should return `aits.valid: true`.
+
 ## Operations
 
 ### Record Execution

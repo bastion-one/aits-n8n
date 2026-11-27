@@ -34,6 +34,8 @@ services:
 
   n8n:
     image: ${N8N_IMAGE:-n8nio/n8n:2.47.5}
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
     pull_policy: never
     environment:
       N8N_DIAGNOSTICS_ENABLED: 'false'
@@ -43,6 +45,7 @@ services:
       - '127.0.0.1:${N8N_PORT:-5680}:5678'
     volumes:
       - n8n-data:/home/node/.n8n
+      - ./triage:/opt/aits-triage:ro
     depends_on:
       aits:
         condition: service_healthy
