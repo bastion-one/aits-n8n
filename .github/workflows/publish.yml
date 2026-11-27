@@ -63,7 +63,9 @@ jobs:
           test "$RELEASE_TAG" = "v$(node -p 'require("./package.json").version')"
       - name: Stage package for approval
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.stage_only }}
-        run: npm stage publish --access public --provenance --loglevel verbose
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm stage publish --access public --provenance
       - name: Publish package
         if: ${{ github.event_name == 'push' || !inputs.stage_only }}
         run: npm publish --access public --provenance
