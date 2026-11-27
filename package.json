@@ -1,6 +1,6 @@
 {
   "name": "n8n-nodes-aits",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Record and verify execution lineage against a local or hosted AITS ledger.",
   "license": "MIT",
   "author": {
@@ -25,7 +25,9 @@
   },
   "files": [
     "dist",
-    "examples"
+    "examples/offline-record-and-verify.json",
+    "examples/production-outbox.sql",
+    "examples/production-worker.json"
   ],
   "publishConfig": {
     "access": "public"

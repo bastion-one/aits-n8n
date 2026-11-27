@@ -4,6 +4,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { mapTrace } from './map-trace.mjs';
+
 const env = process.env;
 const providers = {
   ollama: {
@@ -46,7 +48,6 @@ if (!['http:', 'https:'].includes(serverUrl.protocol) || serverUrl.username || s
 }
 
 const workflow = JSON.parse(readFileSync(new URL('workflow.json', import.meta.url), 'utf8'));
-const mapping = readFileSync(new URL('map-trace.js', import.meta.url), 'utf8');
 const node = (name) => workflow.nodes.find((entry) => entry.name === name);
 const systemPrompt = node('Classify issue').parameters.messages.messageValues[0].message;
 const modelOptions = providerName === 'ollama'
@@ -72,7 +73,7 @@ if (typeof uuid !== 'string' || !/^[a-f0-9]{64}$/i.test(configCid)) {
   throw new Error('AITS returned an invalid agent or configuration.');
 }
 node('Check proposal').parameters.jsCode =
-  `const agent = ${JSON.stringify({ uuid, configCid })};\n${mapping}`;
+  `return (${mapTrace.toString()})(${JSON.stringify({ uuid, configCid })}, $, $input, $workflow, $execution);`;
 
 const modelCredential = { id: id(), name: `Triage ${providerName} (${workflow.id})` };
 const aitsCredential = { id: id(), name: `Triage AITS (${workflow.id})` };

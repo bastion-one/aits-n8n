@@ -7,16 +7,19 @@ ledger. Use the same node with a local or hosted AITS server.
 ## Install
 
 On self-hosted n8n, open **Settings → Community Nodes → Install** and enter
-`n8n-nodes-aits` after the package is published. For a local development build,
+`n8n-nodes-aits`. For a local development build,
 run `npm ci`, `npm run build`, and `npm pack` from this checkout. Transfer the
 tarball to the n8n host or container. From the `nodes` directory inside your n8n
 user folder, install the tarball with `npm install --offline --legacy-peer-deps
-/path/to/n8n-nodes-aits-0.1.0.tgz`, then restart n8n. Create the `nodes` directory
+/path/to/n8n-nodes-aits-0.1.1.tgz`, then restart n8n. Create the `nodes` directory
 if this is your first manual install. In Docker, use the persistent n8n user
 volume.
 
 The compatibility baseline is n8n 2.47.5 and AITS 0.3.0. n8n Cloud availability
 requires approval through the n8n Creator Portal.
+
+Follow the [live AITS server tutorial](https://github.com/embeaux/aits/blob/ebb633b/docs/tutorials/your-first-n8n-ledger.md)
+to connect the node and verify your first trace.
 
 ## Credentials
 
@@ -55,6 +58,10 @@ also needs a local model or another local source for its trace.
 
 ### Start a local stack
 
+Clone the [AITS for n8n repository](https://github.com/bastion-one/aits-n8n)
+and run the following commands from the checkout root. The Compose setup
+is provided in the GitHub checkout.
+
 1. While online, build or obtain the AITS server image from the
    [AITS server repository](https://github.com/bastion-one/aits) and tag it
    `aits-server:0.3.0`. Preload `postgres:16-alpine` and
@@ -67,7 +74,7 @@ also needs a local model or another local source for its trace.
 3. Install the tarball in the n8n container's persistent user folder:
 
    ```sh
-   docker compose -f examples/compose.yaml cp n8n-nodes-aits-0.1.0.tgz n8n:/tmp/aits-node.tgz
+   docker compose -f examples/compose.yaml cp n8n-nodes-aits-0.1.1.tgz n8n:/tmp/aits-node.tgz
    docker compose -f examples/compose.yaml exec n8n sh -c 'mkdir -p "$HOME/.n8n/nodes" && cd "$HOME/.n8n/nodes" && npm install --offline --legacy-peer-deps /tmp/aits-node.tgz'
    docker compose -f examples/compose.yaml restart n8n
    ```
@@ -78,7 +85,7 @@ also needs a local model or another local source for its trace.
 
 ## Record a live issue-triage run
 
-The [triage example](examples/triage/) sends a synthetic GitHub issue to a chat model, checks the model’s proposal, and records the model input, output, and decision as an AITS trace. It uses **Record Execution** followed by **Verify Record**.
+The [self-hosted triage example](https://github.com/bastion-one/aits-n8n/tree/main/examples/triage) sends a synthetic GitHub issue to a chat model, checks the model’s proposal, and records the model input, output, and decision as an AITS trace. It uses **Record Execution** followed by **Verify Record**.
 
 1. Start the [local stack](#start-a-local-stack), install the packaged node, and create the n8n owner account. Keep the shell’s `AITS_SERVICE_KEY` set to the same key used to start Compose.
 2. Choose a provider. With Ollama, start the server and run `ollama pull granite4.2:3b` on the machine hosting Ollama. Docker Desktop reaches it at `http://host.docker.internal:11434`. Set `OLLAMA_BASE_URL` if n8n needs a different address.
