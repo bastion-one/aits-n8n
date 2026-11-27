@@ -4,6 +4,12 @@ on:
   push:
     tags:
       - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Release tag to retry from main
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -44,7 +50,11 @@ jobs:
             docker exec -i "$POSTGRES_CONTAINER" psql -X -U aits -d aits_test -v ON_ERROR_STOP=1
       - run: npx --yes @n8n/scan-community-package@0.44.0 .
       - name: Check release tag
-        run: test "$GITHUB_REF_NAME" = "v$(node -p 'require("./package.json").version')"
-      - run: npm publish --access public --provenance
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            test "$GITHUB_REF_NAME" = main || exit 1
+          fi
+          test "$RELEASE_TAG" = "v$(node -p 'require("./package.json").version')"
+      - run: npm publish --access public --provenance
